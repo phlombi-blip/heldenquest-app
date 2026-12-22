@@ -1,0 +1,19 @@
+{
+  "name": "HeldenQuest",
+  "short_name": "HeldenQuest",
+  "description": "Missionen abhaken, Level aufsteigen, Belohnungen holen.",
+  "id": "heldenquest",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#140F3A",
+  "theme_color": "#140F3A",
+  "lang": "de",
+  "categories": ["kids", "productivity", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

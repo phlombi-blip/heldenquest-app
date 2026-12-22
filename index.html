@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>HeldenQuest</title>
+    <meta name="description" content="Missionen abhaken, Level aufsteigen, Belohnungen holen." />
+    <meta name="theme-color" content="#140F3A" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="HeldenQuest" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+        <style>
+      html,body{margin:0;height:100%;background:#07030a;color:#fff;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif}
+      #gate{min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;
+        background:radial-gradient(800px 500px at 80% 0%,rgba(255,42,61,.25),transparent 60%),radial-gradient(700px 500px at 0% 100%,rgba(139,92,246,.25),transparent 60%),#07030a}
+      #gate .card{width:min(100%,400px);text-align:center}
+      #gate img{width:96px;height:96px;filter:drop-shadow(0 10px 24px rgba(255,42,61,.45));animation:f 3s ease-in-out infinite}
+      @keyframes f{50%{transform:translateY(-8px)}}
+      #gate h1{font-size:32px;margin:14px 0 6px;letter-spacing:-.01em}
+      #gate p{margin:0 0 22px;color:rgba(255,255,255,.65);font-weight:600;text-wrap:balance}
+      #gate form{display:grid;gap:12px}
+      #gate input{height:56px;border-radius:16px;border:2px solid rgba(255,255,255,.15);background:rgba(255,255,255,.07);color:#fff;
+        font-size:18px;padding:0 18px;font-weight:700;outline:none;text-align:center}
+      #gate input:focus{border-color:#ff2a3d;box-shadow:0 0 0 4px rgba(255,42,61,.2)}
+      #gate button{height:56px;border:0;border-radius:16px;background:#ff2a3d;color:#fff;font-size:18px;font-weight:800;
+        box-shadow:0 5px 0 #8a0d1d;cursor:pointer}
+      #gate button:active{transform:translateY(4px);box-shadow:0 1px 0 #8a0d1d}
+      #gate .err{color:#ff8a95;font-weight:800;min-height:22px;margin-top:4px}
+      #gate.shake .card{animation:s .4s}
+      @keyframes s{20%{transform:translateX(-10px)}40%{transform:translateX(9px)}60%{transform:translateX(-6px)}80%{transform:translateX(4px)}}
+      #gate.busy form{opacity:.5;pointer-events:none}
+      #gate button.ghost{background:transparent;border:2px solid rgba(255,255,255,.22);box-shadow:none;font-weight:700;font-size:17px;margin-top:22px;width:100%}
+      #gate button.ghost:active{transform:scale(.98);box-shadow:none}
+      #gate .retry{width:100%}
+      #gate .help{margin:10px 0 0;font-size:14px;color:rgba(255,255,255,.5)}
+      #gate:not(.offline) .retry,#gate.offline form,#gate.offline .paste,#gate.offline .help{display:none}
+      .hide{display:none!important}
+    </style>
+  </head>
+  <body>
+    <div id="gate" class="hide">
+      <div class="card">
+        <img src="./icons/icon.svg" alt="" />
+        <h1>HeldenQuest</h1>
+        <p class="msg">Geheimer Zugang. Bitte Passwort eingeben.</p>
+        <form>
+          <input type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort" />
+          <button type="submit">Öffnen</button>
+        </form>
+        <button type="button" class="retry">Nochmals</button>
+        <div class="err" role="alert"></div>
+        <button type="button" class="ghost paste">📋 Link einfügen</button>
+        <p class="help">Link in WhatsApp lange drücken, dann Kopieren.</p>
+      </div>
+    </div>
+    <div id="app"></div>
+    <script>
+      ;(function () {
+        var ITER = 250000
+        var gate = document.getElementById('gate')
+        var input = gate.querySelector('input')
+        var err = gate.querySelector('.err')
+        var msg = gate.querySelector('.msg')
+        var encP = fetch('./app.enc').then(function (r) {
+          if (!r.ok) throw new Error('app.enc ' + r.status)
+          return r.arrayBuffer()
+        })
+        encP.catch(function () {}) // Fehler erst beim Öffnen auswerten
+
+        // Android/Chrome: Installieren-Angebot früh abfangen, die App zeigt es später selbst an.
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault()
+          window.__HQ_BIP = e
+        })
+
+        // Passwort: zuerst ?pw=, dann #pw= (ältere Links), dann gespeichert.
+        function fromUrl() {
+          try {
+            var q = new URLSearchParams(location.search).get('pw')
+            if (q) return q
+          } catch (e) {}
+          var m = location.hash.match(/[#&]pw=([^&]+)/)
+          if (!m) return ''
+          try {
+            return decodeURIComponent(m[1])
+          } catch (e) {
+            return m[1] // abgeschnittener Link (z. B. aus einem Messenger): roh versuchen statt leerer Seite
+          }
+        }
+        function stored() {
+          try { return localStorage.getItem('hq:pw') || '' } catch (e) { return '' }
+        }
+
+        async function open(pw) {
+          var buf = new Uint8Array(await encP)
+          var te = new TextEncoder()
+          var plain
+          try {
+            var base = await crypto.subtle.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveKey'])
+            var key = await crypto.subtle.deriveKey(
+              { name: 'PBKDF2', salt: buf.slice(0, 16), iterations: ITER, hash: 'SHA-256' },
+              base, { name: 'AES-GCM', length: 256 }, false, ['decrypt'])
+            plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(16, 28) }, key, buf.slice(28))
+          } catch (x) {
+            var w = new Error('wrong password')
+            w.wrongPw = true
+            throw w
+          }
+          var app = JSON.parse(new TextDecoder().decode(plain))
+          try { localStorage.setItem('hq:pw', pw) } catch (e) {}
+          window.__HQ_PW = pw
+          var st = document.createElement('style')
+          st.textContent = app.css
+          document.head.appendChild(st)
+          gate.remove()
+          var url = URL.createObjectURL(new Blob([app.js], { type: 'text/javascript' }))
+          await import(url)
+        }
+
+        // Kein Netz: Passwort behalten, nur „Nochmals“ anbieten.
+        function showOffline() {
+          gate.classList.add('offline')
+          gate.classList.remove('hide')
+          msg.textContent = 'Keine Verbindung. Gleich nochmals versuchen.'
+          err.textContent = ''
+        }
+
+        async function tryAuto() {
+          var fromLink = fromUrl()
+          var saved = stored()
+          var tries = [fromLink, saved].filter(function (p, i, a) { return p && a.indexOf(p) === i })
+          for (var i = 0; i < tries.length; i++) {
+            try {
+              await open(tries[i])
+              return
+            } catch (e) {
+              if (!(e && e.wrongPw)) return showOffline()
+              // Nur ein falsches gespeichertes Passwort vergessen.
+              if (tries[i] === saved) try { localStorage.removeItem('hq:pw') } catch (e2) {}
+            }
+          }
+          gate.classList.remove('hide')
+          input.focus()
+        }
+
+        gate.querySelector('form').addEventListener('submit', async function (e) {
+          e.preventDefault()
+          if (!input.value) return
+          gate.classList.add('busy')
+          err.textContent = ''
+          try {
+            await open(input.value)
+          } catch (x) {
+            gate.classList.remove('busy')
+            if (!(x && x.wrongPw)) {
+              try { localStorage.setItem('hq:pw', input.value) } catch (e2) {}
+              return showOffline()
+            }
+            gate.classList.remove('shake')
+            void gate.offsetWidth
+            gate.classList.add('shake')
+            err.textContent = 'Falsches Passwort'
+            input.select()
+          }
+        })
+        gate.querySelector('.retry').addEventListener('click', function () {
+          location.reload()
+        })
+
+        // „Link einfügen“: für die Home-Bildschirm-App, die keine Adresszeile hat.
+        gate.querySelector('.paste').addEventListener('click', async function () {
+          var text = ''
+          try { text = (await navigator.clipboard.readText()) || '' } catch (e) {}
+          // Leer oder gesperrt: selbst einfügen lassen. Abbrechen heisst: nichts tun.
+          if (!text.trim()) {
+            text = window.prompt('Link hier einfügen:') || ''
+            if (!text.trim()) return
+          }
+          var m = text.match(/https?:\/\/\S+/)
+          var u = null
+          // Satzzeichen am Ende („(…link).“) gehören nicht zum Link.
+          try { u = m && new URL(m[0].replace(/[.,;:!?)\]}>"'»«“”‘’]+$/, '')) } catch (e) {}
+          if (!u || u.origin !== location.origin || !/[?&](kind|eltern)=/.test(u.search)) {
+            err.textContent = 'Das ist kein HeldenQuest-Link'
+            return
+          }
+          var same = u.pathname + u.search === location.pathname + location.search
+          location.replace(u.href)
+          if (same) location.reload()
+        })
+
+        tryAuto()
+
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('./sw.js').catch(function () {})
+          // Neue Version: erst beim nächsten Öffnen neu laden, nie mitten in der Benutzung.
+          var hadController = !!navigator.serviceWorker.controller
+          var waiting = false
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (!hadController || waiting) return
+            waiting = true
+            // Nur neu laden, wenn gerade nichts offen ist (kein Sheet, kein Eingabefeld). Sonst beim nächsten Mal.
+            document.addEventListener('visibilitychange', function () {
+              if (document.visibilityState !== 'visible') return
+              var a = document.activeElement
+              if (document.querySelector('.scrim') || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName))) return
+              location.reload()
+            })
+          })
+        }
+      })()
+    </script>
+  </body>
+</html>
